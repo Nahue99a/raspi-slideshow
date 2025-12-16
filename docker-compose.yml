@@ -1,0 +1,80 @@
+# Docker Compose para Raspberry Pi Slideshow Server
+# Configurado para Raspberry Pi 3B+ con acceso HDMI-CEC
+
+version: '3.8'
+
+services:
+  slideshow:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: raspi-slideshow
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      # Base de datos - Configura tu conexión MySQL/MariaDB
+      - DATABASE_URL=${DATABASE_URL:-mysql://user:password@db:3306/slideshow}
+      # JWT Secret para sesiones
+      - JWT_SECRET=${JWT_SECRET:-change-this-secret-in-production}
+      # S3 Storage (opcional - para almacenamiento en la nube)
+      - S3_BUCKET=${S3_BUCKET:-}
+      - S3_REGION=${S3_REGION:-}
+      - S3_ACCESS_KEY=${S3_ACCESS_KEY:-}
+      - S3_SECRET_KEY=${S3_SECRET_KEY:-}
+    volumes:
+      # Volumen para archivos multimedia locales
+      - slideshow-media:/app/media
+      # Acceso al dispositivo CEC para control de TV
+      - /dev/vchiq:/dev/vchiq
+    devices:
+      # Dispositivo CEC de la Raspberry Pi
+      - /dev/vchiq:/dev/vchiq
+    # Privilegios necesarios para acceder al hardware CEC
+    privileged: true
+    # Grupo video para acceso a CEC
+    group_add:
+      - video
+    depends_on:
+      - db
+    networks:
+      - slideshow-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # Base de datos MariaDB (compatible con MySQL, optimizada para ARM)
+  db:
+    image: mariadb:10.11
+    container_name: raspi-slideshow-db
+    restart: unless-stopped
+    environment:
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:-rootpassword}
+      - MYSQL_DATABASE=slideshow
+      - MYSQL_USER=slideshow
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD:-slideshowpassword}
+    volumes:
+      - slideshow-db:/var/lib/mysql
+    networks:
+      - slideshow-network
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  slideshow-media:
+    driver: local
+  slideshow-db:
+    driver: local
+
+networks:
+  slideshow-network:
+    driver: bridge
